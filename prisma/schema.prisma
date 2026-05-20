@@ -1,0 +1,825 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis, uuid_ossp(map: "uuid-ossp")]
+}
+
+model Organization {
+  id                String   @id @default(dbgenerated("public.uuid_generate_v4()")) @db.Uuid
+  name              String?
+  type              String?
+  gotPersonalAgents Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  users             User[]
+}
+
+model User {
+  id                  String        @id @default(dbgenerated("public.uuid_generate_v4()")) @db.Uuid
+  name                String
+  email               String        @unique
+  password            String
+  isVerified          Boolean       @default(false)
+  blocked             Boolean       @default(false)
+  verificationToken   String?
+  resetToken          String?
+  resetTokenExpiresAt DateTime?
+  organizationId      String?       @db.Uuid
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  organization        Organization? @relation(fields: [organizationId], references: [id])
+}
+
+model access_level_modules {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  access_level_id String        @db.Uuid
+  module_name     String        @db.VarChar(100)
+  permission      String        @default("NONE") @db.VarChar(20)
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime      @default(now()) @db.Timestamptz(6)
+  access_levels   access_levels @relation(fields: [access_level_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([access_level_id, module_name], map: "idx_access_level_modules_unique")
+  @@index([access_level_id], map: "idx_access_level_modules_access_level_id")
+}
+
+model access_levels {
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id      String                 @db.Uuid
+  name                 String                 @db.VarChar(255)
+  description          String?
+  is_default           Boolean                @default(false)
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime               @default(now()) @db.Timestamptz(6)
+  deleted_at           DateTime?              @db.Timestamptz(6)
+  access_level_modules access_level_modules[]
+  organizations        organizations          @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  administrators       administrators[]
+
+  @@index([organization_id], map: "idx_access_levels_organization_id")
+}
+
+model activity_logs {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id  String?         @db.Uuid
+  administrator_id String?         @db.Uuid
+  field_agent_id   String?         @db.Uuid
+  action           String          @db.VarChar(50)
+  resource_type    String          @db.VarChar(100)
+  resource_id      String?         @db.Uuid
+  description      String
+  old_values       Json?
+  new_values       Json?
+  metadata         Json?
+  ip_address       String?         @db.VarChar(45)
+  user_agent       String?
+  created_at       DateTime        @default(now()) @db.Timestamptz(6)
+  administrators   administrators? @relation(fields: [administrator_id], references: [id], onUpdate: NoAction)
+  field_agents     field_agents?   @relation(fields: [field_agent_id], references: [id], onUpdate: NoAction)
+  organizations    organizations?  @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([administrator_id], map: "idx_activity_logs_administrator_id")
+  @@index([field_agent_id], map: "idx_activity_logs_field_agent_id")
+  @@index([organization_id], map: "idx_activity_logs_organization_id")
+}
+
+model administrators {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String          @db.Uuid
+  access_level_id String?         @db.Uuid
+  first_name      String          @db.VarChar(255)
+  last_name       String          @db.VarChar(255)
+  email           String          @unique(map: "administrators_email_unique") @db.VarChar(255)
+  phone           String?         @db.VarChar(50)
+  password_hash   String          @db.VarChar(255)
+  avatar          String?         @db.VarChar(255)
+  role            String          @default("ADMIN") @db.VarChar(50)
+  permissions     Json?
+  is_active       Boolean         @default(true)
+  is_verified     Boolean         @default(false)
+  last_login_at   DateTime?       @db.Timestamptz(6)
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime        @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?       @db.Timestamptz(6)
+  activity_logs   activity_logs[]
+  access_levels   access_levels?  @relation(fields: [access_level_id], references: [id], onUpdate: NoAction)
+  organizations   organizations   @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  notifications   notifications[]
+
+  @@index([access_level_id], map: "idx_administrators_access_level_id")
+  @@index([organization_id], map: "idx_administrators_organization_id")
+}
+
+model agent_location_history {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  field_agent_id String                  @db.Uuid
+  location       Unsupported("geometry")
+  accuracy       Float?
+  altitude       Float?
+  speed          Float?
+  heading        Float?
+  recorded_at    DateTime                @default(now()) @db.Timestamptz(6)
+  field_agents   field_agents            @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([field_agent_id], map: "idx_agent_location_history_field_agent_id")
+}
+
+model agent_zones {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  field_agent_id String       @db.Uuid
+  zone_id        String       @db.Uuid
+  is_primary     Boolean?     @default(false)
+  assigned_at    DateTime     @default(now()) @db.Timestamptz(6)
+  assigned_by    String?      @db.Uuid
+  field_agents   field_agents @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  zones          zones        @relation(fields: [zone_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([field_agent_id, zone_id], map: "idx_agent_zones_unique")
+}
+
+model collections {
+  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entry_id       String?                  @db.Uuid
+  field_agent_id String                   @db.Uuid
+  zone_id        String?                  @db.Uuid
+  code           String?                  @unique @db.VarChar(100)
+  amount         Decimal                  @db.Decimal(19, 4)
+  currency       String?                  @default("NGN") @db.VarChar(3)
+  status         String?                  @default("PENDING") @db.VarChar(50)
+  payer_name     String?                  @db.VarChar(255)
+  payer_phone    String?                  @db.VarChar(50)
+  payer_email    String?                  @db.VarChar(255)
+  description    String?
+  location       Unsupported("geometry")?
+  receipt_number String?                  @db.VarChar(100)
+  receipt_photo  String?                  @db.VarChar(255)
+  metadata       Json?
+  collected_at   DateTime                 @default(now()) @db.Timestamptz(6)
+  confirmed_at   DateTime?                @db.Timestamptz(6)
+  confirmed_by   String?                  @db.Uuid
+  created_at     DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime                 @default(now()) @db.Timestamptz(6)
+  deleted_at     DateTime?                @db.Timestamptz(6)
+  entries        entries?                 @relation(fields: [entry_id], references: [id], onUpdate: NoAction)
+  field_agents   field_agents             @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  zones          zones?                   @relation(fields: [zone_id], references: [id], onUpdate: NoAction)
+  entry_data     entry_data[]
+  transactions   transactions[]
+
+  @@index([entry_id], map: "idx_collections_entry_id")
+  @@index([field_agent_id], map: "idx_collections_field_agent_id")
+  @@index([location], map: "idx_collections_location", type: Gist)
+  @@index([zone_id], map: "idx_collections_zone_id")
+}
+
+model entries {
+  id              String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  form_id         String                   @db.Uuid
+  field_agent_id  String                   @db.Uuid
+  zone_id         String?                  @db.Uuid
+  parent_entry_id String?                  @db.Uuid
+  code            String?                  @db.VarChar(100)
+  status          String?                  @default("SUBMITTED") @db.VarChar(50)
+  location        Unsupported("geometry")?
+  location_name   String?                  @db.VarChar(255)
+  accuracy        Float?
+  notes           String?
+  photos          Json?
+  signature       String?                  @db.VarChar(255)
+  metadata        Json?
+  device_info     Json?
+  submitted_at    DateTime?                @db.Timestamptz(6)
+  approved_at     DateTime?                @db.Timestamptz(6)
+  approved_by     String?                  @db.Uuid
+  rejected_at     DateTime?                @db.Timestamptz(6)
+  rejected_by     String?                  @db.Uuid
+  rejection_note  String?
+  synced_at       DateTime?                @db.Timestamptz(6)
+  created_at      DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime                 @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?                @db.Timestamptz(6)
+  collections     collections[]
+  field_agents    field_agents             @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  forms           forms                    @relation(fields: [form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  entries         entries?                 @relation("entriesToentries", fields: [parent_entry_id], references: [id], onUpdate: NoAction)
+  other_entries   entries[]                @relation("entriesToentries")
+  zones           zones?                   @relation(fields: [zone_id], references: [id], onUpdate: NoAction)
+  entry_data      entry_data[]
+
+  @@index([field_agent_id], map: "idx_entries_field_agent_id")
+  @@index([form_id], map: "idx_entries_form_id")
+  @@index([location], map: "idx_entries_location", type: Gist)
+}
+
+model entry_data {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entry_id      String       @db.Uuid
+  form_field_id String       @db.Uuid
+  field_name    String       @db.VarChar(100)
+  value         String?
+  value_json    Json?
+  value_number  Float?
+  value_bool    Boolean?
+  value_date    DateTime?    @db.Date
+  created_at    DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime     @default(now()) @db.Timestamptz(6)
+  collection_id String?      @db.Uuid
+  collections   collections? @relation(fields: [collection_id], references: [id], onUpdate: NoAction)
+  entries       entries      @relation(fields: [entry_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  form_fields   form_fields  @relation(fields: [form_field_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([collection_id], map: "idx_entry_data_collection_id")
+  @@index([entry_id], map: "idx_entry_data_entry_id")
+}
+
+model field_agent_form_pairings {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  field_agent_id String       @db.Uuid
+  form_id        String       @db.Uuid
+  status         String       @default("pending") @db.VarChar(20)
+  created_at     DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime     @default(now()) @db.Timestamptz(6)
+  field_agents   field_agents @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  forms          forms        @relation(fields: [form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([field_agent_id], map: "idx_field_agent_form_pairings_agent_id")
+  @@index([form_id], map: "idx_field_agent_form_pairings_form_id")
+}
+
+model field_agent_pairings {
+  id                                                             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supervisor_id                                                  String       @db.Uuid
+  field_agent_id                                                 String       @db.Uuid
+  is_active                                                      Boolean      @default(true)
+  start_date                                                     DateTime     @db.Date
+  end_date                                                       DateTime?    @db.Date
+  created_at                                                     DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at                                                     DateTime     @default(now()) @db.Timestamptz(6)
+  field_agents_field_agent_pairings_field_agent_idTofield_agents field_agents @relation("field_agent_pairings_field_agent_idTofield_agents", fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  field_agents_field_agent_pairings_supervisor_idTofield_agents  field_agents @relation("field_agent_pairings_supervisor_idTofield_agents", fields: [supervisor_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model field_agents {
+  id                                                                     String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id                                                        String                      @db.Uuid
+  code                                                                   String?                     @unique @db.VarChar(50)
+  first_name                                                             String                      @db.VarChar(255)
+  last_name                                                              String                      @db.VarChar(255)
+  email                                                                  String?                     @unique @db.VarChar(255)
+  phone                                                                  String                      @db.VarChar(50)
+  password_hash                                                          String                      @db.VarChar(255)
+  avatar                                                                 String?                     @db.VarChar(255)
+  address                                                                String?
+  status                                                                 String?                     @default("INACTIVE") @db.VarChar(20)
+  is_active                                                              Boolean                     @default(true)
+  is_verified                                                            Boolean                     @default(false)
+  device_id                                                              String?                     @db.VarChar(255)
+  device_token                                                           String?                     @db.VarChar(255)
+  last_location                                                          Unsupported("geometry")?
+  last_location_at                                                       DateTime?                   @db.Timestamptz(6)
+  last_login_at                                                          DateTime?                   @db.Timestamptz(6)
+  metadata                                                               Json?
+  created_at                                                             DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                                             DateTime                    @default(now()) @db.Timestamptz(6)
+  deleted_at                                                             DateTime?                   @db.Timestamptz(6)
+  activity_logs                                                          activity_logs[]
+  agent_location_history                                                 agent_location_history[]
+  agent_zones                                                            agent_zones[]
+  collections                                                            collections[]
+  entries                                                                entries[]
+  field_agent_form_pairings                                              field_agent_form_pairings[]
+  field_agent_pairings_field_agent_pairings_field_agent_idTofield_agents field_agent_pairings[]      @relation("field_agent_pairings_field_agent_idTofield_agents")
+  field_agent_pairings_field_agent_pairings_supervisor_idTofield_agents  field_agent_pairings[]      @relation("field_agent_pairings_supervisor_idTofield_agents")
+  organizations                                                          organizations               @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  notifications                                                          notifications[]
+  payments                                                               payments[]
+  wallets                                                                wallets[]
+  accounts                                                               accounts[]
+
+  @@index([last_location], map: "idx_field_agents_last_location", type: Gist)
+  @@index([organization_id], map: "idx_field_agents_organization_id")
+  @@index([phone], map: "idx_field_agents_phone")
+}
+
+model form_fields {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  form_id           String        @db.Uuid
+  parent_id         String?       @db.Uuid
+  name              String
+  label             String
+  description       String?
+  placeholder       String?       @db.VarChar(255)
+  type              String        @db.VarChar(50)
+  metadata          Json?
+  default_value     String?
+  options           Json?
+  validations       Json?
+  conditions        Json?
+  settings          Json?
+  sort_order        Int?          @default(0)
+  is_required       Boolean?      @default(false)
+  is_read_only      Boolean?      @default(false)
+  is_hidden         Boolean?      @default(false)
+  is_unique         Boolean?      @default(false)
+  min_length        Int?
+  max_length        Int?
+  min_value         Float?
+  max_value         Float?
+  pattern           String?       @db.VarChar(255)
+  created_at        DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime      @default(now()) @db.Timestamptz(6)
+  deleted_at        DateTime?     @db.Timestamptz(6)
+  entry_data        entry_data[]
+  forms             forms         @relation(fields: [form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  form_fields       form_fields?  @relation("form_fieldsToform_fields", fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  other_form_fields form_fields[] @relation("form_fieldsToform_fields")
+
+  @@index([form_id], map: "idx_form_fields_form_id")
+}
+
+model form_pairings {
+  id                                        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  parent_form_id                            String   @db.Uuid
+  child_form_id                             String   @db.Uuid
+  link_field                                String?  @db.VarChar(100)
+  is_active                                 Boolean  @default(true)
+  created_at                                DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                                DateTime @default(now()) @db.Timestamptz(6)
+  forms_form_pairings_child_form_idToforms  forms    @relation("form_pairings_child_form_idToforms", fields: [child_form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  forms_form_pairings_parent_form_idToforms forms    @relation("form_pairings_parent_form_idToforms", fields: [parent_form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([parent_form_id], map: "idx_form_pairings_parent_form_id")
+}
+
+model form_zones {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  form_id     String   @db.Uuid
+  zone_id     String   @db.Uuid
+  is_active   Boolean? @default(true)
+  assigned_at DateTime @default(now()) @db.Timestamptz(6)
+  assigned_by String?  @db.Uuid
+  forms       forms    @relation(fields: [form_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  zones       zones    @relation(fields: [zone_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([form_id, zone_id], map: "idx_form_zones_unique")
+}
+
+model forms {
+  id                                                String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id                                   String                      @db.Uuid
+  code                                              String?                     @unique @db.VarChar(50)
+  name                                              String                      @db.VarChar(255)
+  description                                       String?
+  instructions                                      String?
+  type                                              String?                     @default("COLLECTION") @db.VarChar(50)
+  status                                            String?                     @default("DRAFT") @db.VarChar(50)
+  version                                           Int?                        @default(1)
+  icon                                              String?                     @db.VarChar(100)
+  color                                             String?                     @db.VarChar(20)
+  address                                           String?                     @db.VarChar(255)
+  requires_location                                 Boolean?                    @default(false)
+  requires_photo                                    Boolean?                    @default(false)
+  requires_signature                                Boolean?                    @default(false)
+  allow_offline                                     Boolean?                    @default(true)
+  allow_multiple                                    Boolean?                    @default(true)
+  settings                                          Json?
+  metadata                                          Json?
+  published_at                                      DateTime?                   @db.Timestamptz(6)
+  created_at                                        DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                        DateTime                    @default(now()) @db.Timestamptz(6)
+  deleted_at                                        DateTime?                   @db.Timestamptz(6)
+  entries                                           entries[]
+  field_agent_form_pairings                         field_agent_form_pairings[]
+  form_fields                                       form_fields[]
+  form_pairings_form_pairings_child_form_idToforms  form_pairings[]             @relation("form_pairings_child_form_idToforms")
+  form_pairings_form_pairings_parent_form_idToforms form_pairings[]             @relation("form_pairings_parent_form_idToforms")
+  form_zones                                        form_zones[]
+  organizations                                     organizations               @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([organization_id], map: "idx_forms_organization_id")
+}
+
+model locations {
+  id              String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String                  @db.Uuid
+  zone_id         String?                 @db.Uuid
+  name            String                  @db.VarChar(255)
+  description     String?
+  address         String?
+  point           Unsupported("geometry")
+  type            String?                 @db.VarChar(100)
+  tags            Json?
+  metadata        Json?
+  is_active       Boolean                 @default(true)
+  created_at      DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?               @db.Timestamptz(6)
+  organizations   organizations           @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  zones           zones?                  @relation(fields: [zone_id], references: [id], onUpdate: NoAction)
+
+  @@index([organization_id], map: "idx_locations_organization_id")
+  @@index([point], map: "idx_locations_point", type: Gist)
+  @@index([zone_id], map: "idx_locations_zone_id")
+}
+
+model notifications {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id  String?         @db.Uuid
+  administrator_id String?         @db.Uuid
+  field_agent_id   String?         @db.Uuid
+  type             String?         @default("SYSTEM") @db.VarChar(50)
+  channel          String?         @default("IN_APP") @db.VarChar(20)
+  title            String          @db.VarChar(255)
+  body             String
+  data             Json?
+  image_url        String?         @db.VarChar(255)
+  action_url       String?         @db.VarChar(255)
+  status           String?         @default("PENDING") @db.VarChar(20)
+  priority         Int?            @default(0)
+  retry_count      Int?            @default(0)
+  scheduled_at     DateTime?       @db.Timestamptz(6)
+  sent_at          DateTime?       @db.Timestamptz(6)
+  delivered_at     DateTime?       @db.Timestamptz(6)
+  read_at          DateTime?       @db.Timestamptz(6)
+  failed_at        DateTime?       @db.Timestamptz(6)
+  failure_reason   String?
+  expires_at       DateTime?       @db.Timestamptz(6)
+  created_at       DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime        @default(now()) @db.Timestamptz(6)
+  administrators   administrators? @relation(fields: [administrator_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  field_agents     field_agents?   @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organizations    organizations?  @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([administrator_id], map: "idx_notifications_administrator_id")
+  @@index([field_agent_id], map: "idx_notifications_field_agent_id")
+  @@index([organization_id], map: "idx_notifications_organization_id")
+}
+
+model organizations {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String              @db.VarChar(255)
+  slug              String              @unique @db.VarChar(255)
+  description       String?
+  website           String?             @db.VarChar(255)
+  logo              String?             @db.VarChar(255)
+  address           String?
+  phone             String?             @db.VarChar(50)
+  email             String?             @db.VarChar(255)
+  settings          Json?
+  is_active         Boolean             @default(true)
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime            @default(now()) @db.Timestamptz(6)
+  deleted_at        DateTime?           @db.Timestamptz(6)
+  access_levels     access_levels[]
+  activity_logs     activity_logs[]
+  administrators    administrators[]
+  field_agents      field_agents[]
+  forms             forms[]
+  locations         locations[]
+  notifications     notifications[]
+  payment_methods   payment_methods[]
+  payment_types     payment_types[]
+  transaction_types transaction_types[]
+  wallet_types      wallet_types[]
+  wallets           wallets[]
+  zones             zones[]
+
+  @@index([deleted_at], map: "idx_organizations_deleted_at")
+  @@index([slug], map: "idx_organizations_slug")
+}
+
+model payment_methods {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String         @db.Uuid
+  code            String         @db.VarChar(50)
+  name            String         @db.VarChar(255)
+  description     String?
+  icon            String?        @db.VarChar(100)
+  settings        Json?
+  is_active       Boolean        @default(true)
+  is_default      Boolean?       @default(false)
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime       @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?      @db.Timestamptz(6)
+  organizations   organizations  @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  transactions    transactions[]
+
+  @@index([organization_id], map: "idx_payment_methods_organization_id")
+}
+
+model payment_types {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String        @db.Uuid
+  code            String        @db.VarChar(50)
+  name            String        @db.VarChar(255)
+  description     String?
+  is_active       Boolean       @default(true)
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime      @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?     @db.Timestamptz(6)
+  organizations   organizations @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  payments        payments[]
+
+  @@index([organization_id], map: "idx_payment_types_organization_id")
+}
+
+model payments {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payment_type_id String?        @db.Uuid
+  field_agent_id  String         @db.Uuid
+  wallet_id       String?        @db.Uuid
+  reference       String         @unique @db.VarChar(100)
+  amount          Decimal        @db.Decimal(19, 4)
+  currency        String?        @default("NGN") @db.VarChar(3)
+  status          String?        @default("PENDING") @db.VarChar(50)
+  description     String?
+  period_start    DateTime?      @db.Date
+  period_end      DateTime?      @db.Date
+  processed_at    DateTime?      @db.Timestamptz(6)
+  processed_by    String?        @db.Uuid
+  metadata        Json?
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime       @default(now()) @db.Timestamptz(6)
+  field_agents    field_agents   @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  payment_types   payment_types? @relation(fields: [payment_type_id], references: [id], onUpdate: NoAction)
+  wallets         wallets?       @relation(fields: [wallet_id], references: [id], onUpdate: NoAction)
+
+  @@index([field_agent_id], map: "idx_payments_field_agent_id")
+}
+
+model schema_migrations {
+  version BigInt  @id
+  dirty   Boolean
+}
+
+model transaction_types {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String         @db.Uuid
+  code            String         @db.VarChar(50)
+  name            String         @db.VarChar(255)
+  description     String?
+  category        String?        @db.VarChar(100)
+  default_amount  Decimal?       @db.Decimal(19, 4)
+  min_amount      Decimal?       @db.Decimal(19, 4)
+  max_amount      Decimal?       @db.Decimal(19, 4)
+  is_active       Boolean        @default(true)
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime       @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?      @db.Timestamptz(6)
+  organizations   organizations  @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  transactions    transactions[]
+
+  @@index([organization_id], map: "idx_transaction_types_organization_id")
+}
+
+model transactions {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  collection_id       String?            @db.Uuid
+  transaction_type_id String?            @db.Uuid
+  payment_method_id   String?            @db.Uuid
+  reference           String             @unique @db.VarChar(100)
+  amount              Decimal            @db.Decimal(19, 4)
+  fee                 Decimal?           @default(0) @db.Decimal(19, 4)
+  tax                 Decimal?           @default(0) @db.Decimal(19, 4)
+  net_amount          Decimal            @db.Decimal(19, 4)
+  currency            String?            @default("NGN") @db.VarChar(3)
+  status              String?            @default("PENDING") @db.VarChar(50)
+  description         String?
+  external_ref        String?            @db.VarChar(255)
+  metadata            Json?
+  processed_at        DateTime?          @db.Timestamptz(6)
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
+  collections         collections?       @relation(fields: [collection_id], references: [id], onUpdate: NoAction)
+  payment_methods     payment_methods?   @relation(fields: [payment_method_id], references: [id], onUpdate: NoAction)
+  transaction_types   transaction_types? @relation(fields: [transaction_type_id], references: [id], onUpdate: NoAction)
+
+  @@index([collection_id], map: "idx_transactions_collection_id")
+  @@index([reference], map: "idx_transactions_reference")
+}
+
+model verification_codes {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  target_id   String    @db.Uuid
+  target_type String    @db.VarChar(50)
+  code        String    @db.VarChar(10)
+  purpose     String    @db.VarChar(50)
+  is_used     Boolean?  @default(false)
+  expires_at  DateTime  @db.Timestamptz(6)
+  used_at     DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([target_id], map: "idx_verification_codes_target_id")
+}
+
+model wallet_activities {
+  id                                                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet_id                                            String   @db.Uuid
+  type                                                 String   @db.VarChar(50)
+  amount                                               Decimal  @db.Decimal(19, 4)
+  balance_before                                       Decimal  @db.Decimal(19, 4)
+  balance_after                                        Decimal  @db.Decimal(19, 4)
+  reference                                            String?  @db.VarChar(100)
+  description                                          String?
+  related_wallet_id                                    String?  @db.Uuid
+  metadata                                             Json?
+  created_at                                           DateTime @default(now()) @db.Timestamptz(6)
+  wallets_wallet_activities_related_wallet_idTowallets wallets? @relation("wallet_activities_related_wallet_idTowallets", fields: [related_wallet_id], references: [id], onUpdate: NoAction)
+  wallets_wallet_activities_wallet_idTowallets         wallets  @relation("wallet_activities_wallet_idTowallets", fields: [wallet_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([wallet_id], map: "idx_wallet_activities_wallet_id")
+}
+
+model wallet_types {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String        @db.Uuid
+  code            String        @db.VarChar(50)
+  name            String        @db.VarChar(255)
+  description     String?
+  currency        String?       @default("NGN") @db.VarChar(3)
+  min_balance     Decimal?      @default(0) @db.Decimal(19, 4)
+  max_balance     Decimal?      @db.Decimal(19, 4)
+  is_active       Boolean       @default(true)
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime      @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?     @db.Timestamptz(6)
+  organizations   organizations @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  wallets         wallets[]
+
+  @@index([organization_id], map: "idx_wallet_types_organization_id")
+}
+
+model wallets {
+  id                                                             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  wallet_type_id                                                 String              @db.Uuid
+  organization_id                                                String              @db.Uuid
+  field_agent_id                                                 String              @db.Uuid
+  account_no                                                     String?             @unique @db.VarChar(50)
+  balance                                                        Decimal             @default(0) @db.Decimal(19, 4)
+  currency                                                       String?             @default("NGN") @db.VarChar(3)
+  status                                                         String?             @default("ACTIVE") @db.VarChar(20)
+  last_activity                                                  DateTime?           @db.Timestamptz(6)
+  created_at                                                     DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at                                                     DateTime            @default(now()) @db.Timestamptz(6)
+  deleted_at                                                     DateTime?           @db.Timestamptz(6)
+  payments                                                       payments[]
+  wallet_activities_wallet_activities_related_wallet_idTowallets wallet_activities[] @relation("wallet_activities_related_wallet_idTowallets")
+  wallet_activities_wallet_activities_wallet_idTowallets         wallet_activities[] @relation("wallet_activities_wallet_idTowallets")
+  field_agents                                                   field_agents        @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organizations                                                  organizations       @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  wallet_types                                                   wallet_types        @relation(fields: [wallet_type_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([field_agent_id], map: "idx_wallets_field_agent_id")
+  @@index([wallet_type_id], map: "idx_wallets_wallet_type_id")
+}
+
+model zones {
+  id              String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id String                   @db.Uuid
+  parent_id       String?                  @db.Uuid
+  code            String?                  @db.VarChar(50)
+  name            String                   @db.VarChar(255)
+  description     String?
+  type            String?                  @default("AREA") @db.VarChar(50)
+  boundary        Unsupported("geometry")?
+  center          Unsupported("geometry")?
+  color           String?                  @db.VarChar(20)
+  metadata        Json?
+  is_active       Boolean                  @default(true)
+  created_at      DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime                 @default(now()) @db.Timestamptz(6)
+  deleted_at      DateTime?                @db.Timestamptz(6)
+  agent_zones     agent_zones[]
+  collections     collections[]
+  entries         entries[]
+  form_zones      form_zones[]
+  locations       locations[]
+  organizations   organizations            @relation(fields: [organization_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  zones           zones?                   @relation("zonesTozones", fields: [parent_id], references: [id], onUpdate: NoAction)
+  other_zones     zones[]                  @relation("zonesTozones")
+
+  @@index([boundary], map: "idx_zones_boundary", type: Gist)
+  @@index([center], map: "idx_zones_center", type: Gist)
+  @@index([organization_id], map: "idx_zones_organization_id")
+  @@index([parent_id], map: "idx_zones_parent_id")
+}
+
+model accounts {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String       @db.VarChar(255)
+  account_number String       @db.VarChar(45)
+  bank_code      String       @db.VarChar(11)
+  field_agent_id String       @db.Uuid
+  recipient_code String?      @db.VarChar(100)
+  created_at     DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime     @default(now()) @db.Timestamptz(6)
+  field_agents   field_agents @relation(fields: [field_agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([field_agent_id], map: "idx_accounts_field_agent_id")
+}
+
+model ambassadors {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  email           String             @db.VarChar(255)
+  gender          String             @default("male") @db.VarChar(20)
+  phone           String             @db.VarChar(45)
+  age             Int?
+  email_confirmed Boolean            @default(false)
+  created_at      DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime           @default(now()) @db.Timestamptz(6)
+  students        students[]
+}
+
+model students {
+  id                  String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  academic_level      String
+  school              String
+  linkedin            String?
+  twitter             String?
+  past_volunteered_at String?
+  ambassador_id       String      @db.Uuid
+  created_at          DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime    @default(now()) @db.Timestamptz(6)
+  ambassadors         ambassadors @relation(fields: [ambassador_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([ambassador_id], map: "idx_students_ambassador_id")
+}
+
+model partnerships {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String
+  phone      String   @db.VarChar(45)
+  email      String   @unique @db.VarChar(255)
+  location   String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model subscribers {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email      String   @unique @db.VarChar(255)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model quotes {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String    @db.VarChar(255)
+  no_of_records   Int?
+  no_of_locations Int
+  description     String?
+  phone           String    @db.VarChar(50)
+  use_case        String?
+  personal_agent  Boolean   @default(false)
+  no_of_agents    Int?
+  start_date      DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+}
+
+model sales_info_requests {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String   @db.VarChar(255)
+  email           String   @db.VarChar(255)
+  phone           String   @db.VarChar(50)
+  org_name        String   @db.VarChar(255)
+  data_needed     String?  @db.VarChar(255)
+  data_pain_point String?  @db.VarChar(500)
+  data_type       String?
+  referral        String?
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model superadmins {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email         String    @unique @db.VarChar(255)
+  is_active     Boolean   @default(true)
+  last_login_at DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+}
+
+model api_tokens {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  token      String    @unique @db.VarChar(100)
+  identifier String    @db.VarChar(255)
+  is_revoked Boolean   @default(false)
+  expires_at DateTime  @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  deleted_at DateTime? @db.Timestamptz(6)
+}
+
+
+Hostname=dpg-d86sc4mq1p3s73ccbqeg-a
+Port=5432
+Database=wecollect_test_postgres
+Username=wecollect_test_postgres_user
+Password=bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl
+Internal Database URL=postgresql://wecollect_test_postgres_user:bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl@dpg-d86sc4mq1p3s73ccbqeg-a/wecollect_test_postgres
+External Database URL= postgresql://wecollect_test_postgres_user:bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl@dpg-d86sc4mq1p3s73ccbqeg-a.virginia-postgres.render.com/wecollect_test_postgres
+PSQL Command=PGPASSWORD=bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl psql -h dpg-d86sc4mq1p3s73ccbqeg-a.virginia-postgres.render.com -U wecollect_test_postgres_user wecollect_test_postgres
