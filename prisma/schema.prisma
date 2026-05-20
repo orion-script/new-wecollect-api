@@ -813,13 +813,3 @@ model api_tokens {
   updated_at DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at DateTime? @db.Timestamptz(6)
 }
-
-
-Hostname=dpg-d86sc4mq1p3s73ccbqeg-a
-Port=5432
-Database=wecollect_test_postgres
-Username=wecollect_test_postgres_user
-Password=bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl
-Internal Database URL=postgresql://wecollect_test_postgres_user:bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl@dpg-d86sc4mq1p3s73ccbqeg-a/wecollect_test_postgres
-External Database URL= postgresql://wecollect_test_postgres_user:bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl@dpg-d86sc4mq1p3s73ccbqeg-a.virginia-postgres.render.com/wecollect_test_postgres
-PSQL Command=PGPASSWORD=bcSgJ827AJmLBdnkZxoqoMk3iPG2vTYl psql -h dpg-d86sc4mq1p3s73ccbqeg-a.virginia-postgres.render.com -U wecollect_test_postgres_user wecollect_test_postgres
